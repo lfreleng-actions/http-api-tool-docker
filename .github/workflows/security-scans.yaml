@@ -52,7 +52,7 @@ jobs:
   sonarqube-cloud:
     name: "SonarQube Cloud"
     # yamllint disable-line rule:line-length
-    uses: lfreleng-actions/security-workflows/.github/workflows/sonarqube-cloud.yaml@6edd9018efda10b7a429d0bb4658b5aa4bb2cd3f  # v0.10.1
+    uses: lfreleng-actions/security-workflows/.github/workflows/sonarqube-cloud.yaml@7068945721777165a83b8ddcda5e105f95c706fb  # v0.11.0
     # Neither scan writes a cache; deny writes under branch_protection_rule
     cache-mode: read
     permissions:
