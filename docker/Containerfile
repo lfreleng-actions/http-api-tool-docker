@@ -21,8 +21,22 @@ ARG CACHE_BUST=2025-12-11-uv-migration
 # Multi-stage build for optimized caching and smaller final image
 FROM python:3.11-slim@sha256:7a3ed1226224bcc1fe5443262363d42f48cf832a540c1836ba8ccbeaadf8637c AS base
 
-# Install system dependencies and create app user in a single layer
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Install system dependencies and create app user in a single layer.
+# The base image points APT at plain HTTP and ships a CA bundle, so
+# switch its sources to HTTPS first. The check fails the build when a
+# source is still on HTTP, as a base image that moved its sources file
+# would otherwise leave it.
+RUN sed -i 's|^URIs: http://|URIs: https://|' \
+        /etc/apt/sources.list.d/debian.sources \
+    && if grep -rs --include='*.list' --include='*.sources' \
+        '^[^#]*http://' /etc/apt; then \
+        echo 'An APT source still uses plain HTTP' >&2; \
+        exit 1; \
+    elif [ "$?" -ne 1 ]; then \
+        echo 'The APT source check could not run' >&2; \
+        exit 1; \
+    fi \
+    && apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     ca-certificates \
     curl \
