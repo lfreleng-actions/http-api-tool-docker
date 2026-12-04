@@ -7,9 +7,14 @@ Redaction helpers for values that reach logs or the job summary.
 Every function here returns a value that is safe to display. Credential
 extraction lives in ``extract_url_credentials``, whose result must never
 reach a logging call.
+
+``os.environ`` turns undecodable bytes into lone surrogates, which a
+strict UTF-8 stream refuses to write, so a displayed value shows U+FFFD
+in their place.
 """
 
 import json
+import re
 from typing import Any
 from urllib.parse import ParseResult, urlparse, urlunparse
 
@@ -39,6 +44,13 @@ SENSITIVE_BODY_PATTERNS = (
     "credential",
 )
 
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _displayable(text: str) -> str:
+    """Replace each lone surrogate in *text* with U+FFFD."""
+    return _LONE_SURROGATE.sub("\ufffd", text)
+
 
 def _netloc_without_credentials(parsed: ParseResult) -> str:
     """Rebuild the host and port of *parsed*, leaving out any credentials."""
@@ -64,8 +76,9 @@ def sanitize_url_for_logging(url: str) -> str:
     try:
         parsed = urlparse(url)
         if not (parsed.username or parsed.password):
-            return url
-        return urlunparse(parsed._replace(netloc=_netloc_without_credentials(parsed)))
+            return _displayable(url)
+        netloc = _netloc_without_credentials(parsed)
+        return _displayable(urlunparse(parsed._replace(netloc=netloc)))
     except ValueError:
         return "[URL parsing failed - credentials may be present]"
 
@@ -100,8 +113,8 @@ def sanitize_request_body_for_logging(body: str, max_length: int = 100) -> str:
         return "*** (request body contains potentially sensitive data)"
 
     if len(body) > max_length:
-        return body[:max_length] + "... (truncated)"
-    return body
+        return _displayable(body[:max_length]) + "... (truncated)"
+    return _displayable(body)
 
 
 def parse_url(url: str) -> dict[str, Any]:
@@ -124,14 +137,15 @@ def parse_url(url: str) -> dict[str, Any]:
 
     clean_url = urlunparse(parsed._replace(netloc=_netloc_without_credentials(parsed)))
 
+    host = parsed.hostname
     return {
         "protocol": parsed.scheme,
-        "host": parsed.hostname,
+        "host": None if host is None else _displayable(host),
         "port": port,
-        "path": parsed.path or "/",
-        "query": parsed.query,
-        "fragment": parsed.fragment,
-        "clean_url": clean_url,
+        "path": _displayable(parsed.path or "/"),
+        "query": _displayable(parsed.query),
+        "fragment": _displayable(parsed.fragment),
+        "clean_url": _displayable(clean_url),
     }
 
 

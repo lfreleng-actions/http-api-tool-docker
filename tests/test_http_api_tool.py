@@ -29,6 +29,7 @@ Usage:
 """
 
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -42,6 +43,7 @@ from unittest.mock import Mock, patch
 import pycurl
 import pytest
 
+from http_api_tool.cli import _log_action_parameters
 from http_api_tool.curl_client import (
     check_regex_match,
     create_curl_handle,
@@ -53,6 +55,7 @@ from http_api_tool.sanitize import (
     extract_url_credentials,
     parse_url,
     sanitize_headers_for_logging,
+    sanitize_request_body_for_logging,
     sanitize_url_for_logging,
 )
 from http_api_tool.validation import validate_inputs
@@ -1009,31 +1012,12 @@ HEADER_BODY_HARNESS = load_harness("fuzz_header_body_redaction")
 HARNESSES = (URL_HARNESS, HEADER_BODY_HARNESS)
 
 
-# Seeds that reproduce a defect this branch fixes in a later commit.
-KNOWN_DEFECTS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("fuzz_url_redaction", "undecodable"),
-        ("fuzz_url_redaction", "undecodable-no-credentials"),
-        ("fuzz_url_redaction", "undecodable-host"),
-        ("fuzz_header_body_redaction", "body-surrogate"),
-        ("fuzz_header_body_redaction", "body-surrogate-whole"),
-    }
-)
-
-
 def seed_cases() -> list[Any]:
     """Return one pytest case per harness seed."""
     cases = []
     for harness in HARNESSES:
         for name, data in harness.SEEDS.items():
-            marks = []
-            if (harness.__name__, name) in KNOWN_DEFECTS:
-                marks.append(pytest.mark.xfail(strict=True, reason="known defect"))
-            cases.append(
-                pytest.param(
-                    harness, data, id=f"{harness.__name__}:{name}", marks=marks
-                )
-            )
+            cases.append(pytest.param(harness, data, id=f"{harness.__name__}:{name}"))
     return cases
 
 
@@ -1370,6 +1354,37 @@ class TestRedactionRegressions:
         assert sanitize_headers_for_logging('{"a": ' + "9" * 5000 + "}") == placeholder
         deep = '{"a": ' + "[" * 200_000 + "]" * 200_000 + "}"
         assert sanitize_headers_for_logging(deep) == placeholder
+
+    def test_undecodable_input_shows_replacement_character(self) -> None:
+        """Test that a lone surrogate from os.environ comes back as U+FFFD."""
+        assert sanitize_url_for_logging("http://u:p@h/\udcff") == "http://h/\ufffd"
+        assert sanitize_url_for_logging("http://h/\udcff") == "http://h/\ufffd"
+        parts = parse_url("http://u:p@h\udcff/p\udcff?q\udcff#f\udcff")
+        assert parts == {
+            "protocol": "http",
+            "host": "h\ufffd",
+            "port": 80,
+            "path": "/p\ufffd",
+            "query": "q\ufffd",
+            "fragment": "f\ufffd",
+            "clean_url": "http://h\ufffd/p\ufffd?q\ufffd#f\ufffd",
+        }
+        body = "ab\udcffcd"
+        assert sanitize_request_body_for_logging(body) == "ab\ufffdcd"
+        truncated = sanitize_request_body_for_logging(body, 3)
+        assert truncated == "ab\ufffd... (truncated)"
+
+    def test_cli_logs_undecodable_inputs_on_a_strict_stream(self) -> None:
+        """Test that the configuration log survives a strict UTF-8 stdout."""
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(raw, encoding="utf-8", errors="strict")
+        config = {"url": "http://u:p@h/\udcff", "request_body": "ab\udcffcd"}
+        with patch("sys.stdout", stream):
+            _log_action_parameters(config)
+        stream.flush()
+        shown = raw.getvalue().decode("utf-8")
+        assert "   URL: http://h/\ufffd\n" in shown
+        assert "   Request Body: ab\ufffdcd\n" in shown
 
 
 if __name__ == "__main__":
