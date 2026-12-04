@@ -28,9 +28,14 @@ Usage:
 - Exclude integration tests: pytest tests/ -m "not integration"
 """
 
+import importlib.util
 import json
 import os
+import subprocess
 import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -980,6 +985,368 @@ class TestIntegration:
 
     # NOTE: Response time testing is now covered by the testing.yaml workflow
     # using a local go-httpbin service to avoid external dependencies in unit tests.
+
+
+FUZZ_DIR = Path(__file__).resolve().parent / "fuzz"
+
+
+def load_harness(name: str) -> ModuleType:
+    """Import a fuzz harness by path; tests/fuzz is not a package."""
+    spec = importlib.util.spec_from_file_location(name, FUZZ_DIR / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+URL_HARNESS = load_harness("fuzz_url_redaction")
+HEADER_BODY_HARNESS = load_harness("fuzz_header_body_redaction")
+HARNESSES = (URL_HARNESS, HEADER_BODY_HARNESS)
+
+# Seeds that reproduce a defect this branch fixes in a later commit.
+KNOWN_DEFECTS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("fuzz_url_redaction", "ipv6-credentials"),
+        ("fuzz_url_redaction", "ipv6-zone"),
+        ("fuzz_url_redaction", "port-zero"),
+        ("fuzz_url_redaction", "ipvfuture"),
+        ("fuzz_url_redaction", "stray-bracket"),
+        ("fuzz_url_redaction", "planted-ipv6"),
+        ("fuzz_url_redaction", "planted-ipv6-compressed"),
+        ("fuzz_url_redaction", "planted-port-zero"),
+        ("fuzz_header_body_redaction", "headers-trailing-space"),
+        ("fuzz_header_body_redaction", "headers-tab"),
+        ("fuzz_header_body_redaction", "headers-big-int"),
+        ("fuzz_header_body_redaction", "planted-secrets"),
+        ("fuzz_header_body_redaction", "planted-big-int"),
+        ("fuzz_header_body_redaction", "planted-deep"),
+        ("fuzz_header_body_redaction", "planted-literals"),
+        ("fuzz_header_body_redaction", "planted-late-names"),
+        ("fuzz_header_body_redaction", "planted-many-deep"),
+        ("fuzz_url_redaction", "undecodable"),
+        ("fuzz_url_redaction", "undecodable-no-credentials"),
+        ("fuzz_url_redaction", "undecodable-host"),
+        ("fuzz_header_body_redaction", "body-surrogate"),
+        ("fuzz_header_body_redaction", "body-surrogate-whole"),
+    }
+)
+
+
+def seed_cases() -> list[Any]:
+    """Return one pytest case per harness seed."""
+    cases = []
+    for harness in HARNESSES:
+        for name, data in harness.SEEDS.items():
+            marks = []
+            if (harness.__name__, name) in KNOWN_DEFECTS:
+                marks.append(pytest.mark.xfail(strict=True, reason="known defect"))
+            cases.append(
+                pytest.param(
+                    harness, data, id=f"{harness.__name__}:{name}", marks=marks
+                )
+            )
+    return cases
+
+
+def deep_auth(depth: int) -> str:
+    """Return header JSON whose Authorization value nests *depth* arrays."""
+    return '{"Authorization": ' + "[" * depth + "]" * depth + "}"
+
+
+def deepest_depth(holds: Callable[[int], object]) -> int:
+    """Return the largest depth below a million at which *holds* is true."""
+    low, high = 0, 1_000_000
+    while low < high:
+        middle = (low + high + 1) // 2
+        if holds(middle):
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
+@pytest.mark.unit
+class TestFuzzHarnesses:
+    """Replay the fuzz seeds and prove each oracle rejects a wrong result."""
+
+    @pytest.mark.parametrize(  # type: ignore[untyped-decorator]
+        ("harness", "data"), seed_cases()
+    )
+    def test_seed_holds(self, harness: ModuleType, data: bytes) -> None:
+        """Test that every seed meets the contract its harness checks."""
+        harness.check_one_input(data)
+
+    def test_harness_discovery_text_only_in_harnesses(self) -> None:
+        """Test that only the harnesses carry the discovery text."""
+        needle = "import " + "atheris"
+        try:
+            listed = subprocess.run(
+                ["git", "ls-files", "-z", "--", "*.py"],
+                cwd=FUZZ_DIR.parents[1],
+                capture_output=True,
+                check=True,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            pytest.skip("not a git checkout")
+        else:
+            root = FUZZ_DIR.parents[1]
+            tracked = set(listed.stdout.decode().split("\0"))
+            carriers = {
+                path
+                for path in tracked
+                if path and needle in (root / path).read_text(encoding="utf-8")
+            }
+            harness_paths = {
+                f"tests/fuzz/{harness.__name__}.py" for harness in HARNESSES
+            }
+            assert carriers == harness_paths & tracked
+
+    def test_url_oracle_rejects_wrong_sanitized_urls(self) -> None:
+        """Test that check_sanitized_url rejects each kind of wrong result."""
+        check = URL_HARNESS.check_sanitized_url
+        breach = URL_HARNESS.ContractBreach
+        placeholder = URL_HARNESS.URL_PLACEHOLDER
+        wrong = [
+            ("http://u:p@h/x", "http://u:p@h/x"),
+            ("http://u:p@h/x", "http://:@h/x"),
+            ("http://u:p@h:8080/x", "http://h/x"),
+            ("http://u:p@[::1]:8080/x", "http://::1:8080/x"),
+            ("http://u:p@h/x?q=1", "http://h/x"),
+            ("http://h/x", "http://h/y"),
+            ("http://h/x", placeholder),
+            ("http://u:p@h:99999/x", "http://h/x"),
+            ("http://u:p@[::1/x", "http://h/x"),
+            ("http://h/\udcff", "http://h/\udcff"),
+            ("http://h/\udcff", "http://h/"),
+            ("http://u:p@h/\udcff", "http://h/\udcff"),
+        ]
+        for url, result in wrong:
+            with pytest.raises(breach):
+                check(url, result)
+        check("http://u:p@h:0/x", "http://h:0/x")
+        check("http://u:p@h/\udcff", "http://h/\ufffd")
+
+    def test_url_oracle_rejects_wrong_parse_url_results(self) -> None:
+        """Test that check_parse_url and its refusal check reject wrong results."""
+        breach = URL_HARNESS.ContractBreach
+        url = "http://u:p@h:1/x"
+        good = parse_url(url)
+        for key, value in [
+            ("port", True),
+            ("port", 80),
+            ("host", "u"),
+            ("protocol", "https"),
+            ("path", "/y"),
+            ("query", "q"),
+            ("fragment", "f"),
+            ("clean_url", url),
+            ("clean_url", "http://h/x"),
+        ]:
+            with pytest.raises(breach):
+                URL_HARNESS.check_parse_url(url, {**good, key: value})
+        with pytest.raises(breach):
+            URL_HARNESS.check_parse_url("http://h:99999/", good)
+        with pytest.raises(breach):
+            URL_HARNESS.check_parse_url_refusal("http://h/")
+        URL_HARNESS.check_parse_url(url, good)
+        url = "http://u:p@h/x;p?q=1#f"
+        good = parse_url(url)
+        for key, value in [
+            ("path", "/x;p"),
+            ("path", "/"),
+            ("query", ""),
+            ("query", None),
+            ("fragment", ""),
+        ]:
+            with pytest.raises(breach):
+                URL_HARNESS.check_parse_url(url, {**good, key: value})
+        URL_HARNESS.check_parse_url(url, good)
+        url = "http://u:p@h\udcff/p\udcff?q\udcff#f\udcff"
+        good = {
+            "protocol": "http",
+            "host": "h\ufffd",
+            "port": 80,
+            "path": "/p\ufffd",
+            "query": "q\ufffd",
+            "fragment": "f\ufffd",
+            "clean_url": "http://h\ufffd/p\ufffd?q\ufffd#f\ufffd",
+        }
+        for key, value in [
+            ("host", "h\udcff"),
+            ("path", "/p\udcff"),
+            ("query", "q\udcff"),
+            ("fragment", "f\udcff"),
+            ("clean_url", "http://h\udcff/p\ufffd?q\ufffd#f\ufffd"),
+        ]:
+            with pytest.raises(breach):
+                URL_HARNESS.check_parse_url(url, {**good, key: value})
+        URL_HARNESS.check_parse_url(url, good)
+
+    def test_planted_url_oracle_rejects_wrong_results(self) -> None:
+        """Test that check_planted_url rejects any result off the plant."""
+        planted = URL_HARNESS.plant_url(0x25, b"alice\x00s3cret\x00host\x00\x1f\x90")
+        assert planted.url == "http://alice:s3cret@host:8080"
+        right = (planted.sanitized, planted.parts, planted.credentials)
+        wrong = [
+            (planted.url, planted.parts, planted.credentials),
+            (planted.sanitized, {**planted.parts, "port": 80}, planted.credentials),
+            (planted.sanitized, planted.parts, ("alice", "")),
+        ]
+        for sanitized, parts, credentials in wrong:
+            with pytest.raises(URL_HARNESS.ContractBreach):
+                URL_HARNESS.check_planted_url(planted, sanitized, parts, credentials)
+        URL_HARNESS.check_planted_url(planted, *right)
+
+    def test_emit_rejects_text_strict_utf8_cannot_carry(self) -> None:
+        """Test that emit fails on text a strict UTF-8 stream refuses."""
+        for harness, args in [
+            (URL_HARNESS, ("http://h/\udc80",)),
+            (HEADER_BODY_HARNESS, ("Custom Headers", "\udc80")),
+        ]:
+            with pytest.raises(UnicodeEncodeError):
+                harness.emit(*args)
+
+    def test_header_oracle_rejects_wrong_results(self) -> None:
+        """Test that check_sanitized_headers rejects each kind of wrong result."""
+        check = HEADER_BODY_HARNESS.check_sanitized_headers
+        placeholder = HEADER_BODY_HARNESS.HEADER_PLACEHOLDER
+        redacted = HEADER_BODY_HARNESS.REDACTED
+        wrong = [
+            ('{"Authorization": "s"}', '{"Authorization": "s"}'),
+            ('{"X-Api-Key ": "s"}', '{"X-Api-Key ": "s"}'),
+            ('{"a": 1}', '{"a": true}'),
+            ('{"a": 1, "b": 2}', '{"b": 2, "a": 1}'),
+            ('{"a": 1, "b": 2}', '{"a": 1}'),
+            ('{"a": 1}', '{"a": 1, "a": 1}'),
+            ('{"a": 1}', placeholder),
+            ('{"a": 1}', "[1]"),
+            ("[1]", "[1]"),
+            ("{", "{"),
+            ("", placeholder),
+        ]
+        for text, result in wrong:
+            with pytest.raises(HEADER_BODY_HARNESS.ContractBreach):
+                check(text, result)
+        check('{"Cookie": 1, "a": NaN}', f'{{"Cookie": "{redacted}", "a": NaN}}')
+
+    def test_header_oracle_checks_up_to_its_own_limit(self) -> None:
+        """Test that the oracle judges deep headers, and refuses deeper ones."""
+        harness = HEADER_BODY_HARNESS
+
+        def decodes(depth: int) -> bool:
+            try:
+                harness._object_or_none(deep_auth(depth))
+            except harness.OracleExhausted:
+                return False
+            return True
+
+        deepest = deepest_depth(decodes)
+        text = deep_auth(deepest)
+        with pytest.raises(harness.ContractBreach, match="not redacted"):
+            harness.check_sanitized_headers(text, text)
+        harness.check_sanitized_headers(text, '{"Authorization": "*** (redacted)"}')
+        # Past the limit by the room, so no call depth in this test matters.
+        text = deep_auth(deepest + harness.ORACLE_ROOM)
+        with pytest.raises(harness.ContractBreach, match="too deep"):
+            harness.check_sanitized_headers(text, '{"Authorization": []}')
+        harness.check_sanitized_headers(text, harness.HEADER_PLACEHOLDER)
+
+    @pytest.mark.xfail(strict=True, reason="known defect")  # type: ignore[untyped-decorator]
+    def test_header_oracle_holds_at_the_decoder_limit(self) -> None:
+        """Test a secret header nested around the depth production can decode."""
+        harness = HEADER_BODY_HARNESS
+        placeholder = harness.HEADER_PLACEHOLDER
+        deepest = deepest_depth(
+            lambda depth: (
+                harness.sanitize_headers_for_logging(deep_auth(depth)) != placeholder
+            )
+        )
+        room = harness.ORACLE_ROOM
+        for depth in range(max(0, deepest - room), deepest + room):
+            harness.check_one_input(b"\x00" + deep_auth(depth).encode())
+            planted = depth.to_bytes(3, "little").rstrip(b"\x00")
+            if b"\x00" not in planted:
+                harness.check_one_input(b"\x01\x01\x00\x02" + planted)
+
+    def test_header_oracle_keeps_its_own_secret_names(self) -> None:
+        """Test that the oracle requires redaction without the module's list."""
+        with patch.object(HEADER_BODY_HARNESS, "SENSITIVE_HEADERS", frozenset()):
+            for name in HEADER_BODY_HARNESS.KNOWN_SECRET_HEADERS:
+                text = json.dumps({name: "s"})
+                with pytest.raises(HEADER_BODY_HARNESS.ContractBreach):
+                    HEADER_BODY_HARNESS.check_sanitized_headers(text, text)
+
+    def test_header_generator_reaches_every_secret_name(self) -> None:
+        """Test that a planted key can take every name in the catalogue."""
+        reached = {
+            HEADER_BODY_HARNESS._planted_key(bytes([first]))[0].strip().lower()
+            for first in range(1, 256, 2)
+        }
+        assert reached == set(HEADER_BODY_HARNESS.KNOWN_SECRET_HEADERS)
+
+    def test_header_generator_caps_its_output(self) -> None:
+        """Test that many deep or long values stay within the budget."""
+        budget = HEADER_BODY_HARNESS.GENERATED_BUDGET
+        for value in (b"\x02\x40\x42\x0f", b"\x01\xff\xff"):
+            text, _ = HEADER_BODY_HARNESS.plant_headers(
+                b"\x00" + (value + b"\x00\x00") * 600
+            )
+            assert budget <= len(text) < budget + 600 * 16
+
+    def test_planted_header_oracle_rejects_shown_secret(self) -> None:
+        """Test that check_planted_headers rejects a planted secret left shown."""
+        text, secret_keys = HEADER_BODY_HARNESS.plant_headers(b"\x01\x00\x00")
+        assert secret_keys == ["authorization"]
+        with pytest.raises(HEADER_BODY_HARNESS.ContractBreach):
+            HEADER_BODY_HARNESS.check_planted_headers(text, secret_keys, text)
+
+    def test_body_oracle_rejects_wrong_results(self) -> None:
+        """Test that check_sanitized_body rejects each kind of wrong result."""
+        check = HEADER_BODY_HARNESS.check_sanitized_body
+        placeholder = HEADER_BODY_HARNESS.BODY_PLACEHOLDER
+        suffix = HEADER_BODY_HARNESS.TRUNCATION_SUFFIX
+        wrong = [
+            ("my password", 100, "my password"),
+            ("hello world", 5, "hello world"),
+            ("hello world", 5, "hell" + suffix),
+            ("hello world", 5, "hello"),
+            ("hello", 5, "hello" + suffix),
+            ("hello", 100, placeholder),
+            ("", 100, placeholder),
+            ("ab\udcffcd", 100, "ab\udcffcd"),
+            ("ab\udcffcd", 100, "abcd"),
+            ("ab\udcffcd", 3, "ab\udcff" + suffix),
+        ]
+        for body, max_length, result in wrong:
+            with pytest.raises(HEADER_BODY_HARNESS.ContractBreach):
+                check(body, max_length, result)
+        check("hello world", 5, "hello" + suffix)
+        check("ab\udcffcd", 3, "ab\ufffd" + suffix)
+
+    def test_body_oracle_keeps_its_own_secret_words(self) -> None:
+        """Test that the oracle withholds bodies without the module's list."""
+        bodies = [*HEADER_BODY_HARNESS.KNOWN_SECRET_WORDS, "api \u212aey"]
+        # The module's list narrowed from "key" to "api_key" must not pass.
+        narrowed = ("password", "secret", "token", "api_key", "auth", "credential")
+        for patterns in ((), narrowed):
+            with patch.object(HEADER_BODY_HARNESS, "SENSITIVE_BODY_PATTERNS", patterns):
+                for body in bodies:
+                    with pytest.raises(HEADER_BODY_HARNESS.ContractBreach):
+                        HEADER_BODY_HARNESS.check_sanitized_body(body, 100, body)
+
+    def test_planted_body_check_rejects_shown_secret(self) -> None:
+        """Test that a planted secret word must be withheld."""
+        data = b"\x02\x01\x00\x00\x64hello"
+        with (
+            patch.object(HEADER_BODY_HARNESS, "SENSITIVE_BODY_PATTERNS", ()),
+            patch.object(
+                HEADER_BODY_HARNESS,
+                "sanitize_request_body_for_logging",
+                lambda body, _max_length: body,
+            ),
+            pytest.raises(HEADER_BODY_HARNESS.ContractBreach),
+        ):
+            HEADER_BODY_HARNESS.check_one_input(data)
 
 
 if __name__ == "__main__":
