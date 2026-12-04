@@ -19,7 +19,7 @@ ARG UV_CHECKSUM_ARM64=c8b5b7f9c804b640da0bb66cddddf0a00ce971f64d8076622d70bd141b
 ARG CACHE_BUST=2025-12-11-uv-migration
 
 # Multi-stage build for optimized caching and smaller final image
-FROM python:3.11-slim@sha256:7a3ed1226224bcc1fe5443262363d42f48cf832a540c1836ba8ccbeaadf8637c AS base
+FROM python:3.11-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1 AS base
 
 # Install system dependencies and create app user in a single layer.
 # The base image points APT at plain HTTP and ships a CA bundle, so
