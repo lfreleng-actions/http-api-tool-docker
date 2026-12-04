@@ -49,7 +49,11 @@ from http_api_tool.curl_client import (
     perform_request,
 )
 from http_api_tool.reporting import ActionReporter
-from http_api_tool.sanitize import extract_url_credentials, parse_url
+from http_api_tool.sanitize import (
+    extract_url_credentials,
+    parse_url,
+    sanitize_url_for_logging,
+)
 from http_api_tool.validation import validate_inputs
 from http_api_tool.verifier import HTTPAPITester
 
@@ -1006,14 +1010,6 @@ HARNESSES = (URL_HARNESS, HEADER_BODY_HARNESS)
 # Seeds that reproduce a defect this branch fixes in a later commit.
 KNOWN_DEFECTS: frozenset[tuple[str, str]] = frozenset(
     {
-        ("fuzz_url_redaction", "ipv6-credentials"),
-        ("fuzz_url_redaction", "ipv6-zone"),
-        ("fuzz_url_redaction", "port-zero"),
-        ("fuzz_url_redaction", "ipvfuture"),
-        ("fuzz_url_redaction", "stray-bracket"),
-        ("fuzz_url_redaction", "planted-ipv6"),
-        ("fuzz_url_redaction", "planted-ipv6-compressed"),
-        ("fuzz_url_redaction", "planted-port-zero"),
         ("fuzz_header_body_redaction", "headers-trailing-space"),
         ("fuzz_header_body_redaction", "headers-tab"),
         ("fuzz_header_body_redaction", "headers-big-int"),
@@ -1347,6 +1343,27 @@ class TestFuzzHarnesses:
             pytest.raises(HEADER_BODY_HARNESS.ContractBreach),
         ):
             HEADER_BODY_HARNESS.check_one_input(data)
+
+
+@pytest.mark.unit
+class TestRedactionRegressions:
+    """Pin the redaction defects the fuzz harnesses found."""
+
+    def test_redacted_url_keeps_ipv6_brackets_and_port_zero(self) -> None:
+        """Test that redaction keeps an IPv6 literal and port 0."""
+        assert (
+            sanitize_url_for_logging("http://u:p@[::1]:8080/x") == "http://[::1]:8080/x"
+        )
+        assert sanitize_url_for_logging("http://u:p@h:0/x") == "http://h:0/x"
+
+    def test_stray_bracket_in_host_is_refused(self) -> None:
+        """Test that a bracket outside an IP literal gives the placeholder."""
+        # urlparse accepts this and reports the host name as "v1.[".
+        url = "http://u]:p@[v1.[/x"
+        assert "p@" not in sanitize_url_for_logging(url)
+        assert sanitize_url_for_logging(url).startswith("[URL parsing failed")
+        with pytest.raises(ValueError, match="Invalid host"):
+            _ = parse_url(url)
 
 
 if __name__ == "__main__":
