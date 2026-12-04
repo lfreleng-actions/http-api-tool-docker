@@ -52,6 +52,7 @@ from http_api_tool.reporting import ActionReporter
 from http_api_tool.sanitize import (
     extract_url_credentials,
     parse_url,
+    sanitize_headers_for_logging,
     sanitize_url_for_logging,
 )
 from http_api_tool.validation import validate_inputs
@@ -1007,18 +1008,10 @@ URL_HARNESS = load_harness("fuzz_url_redaction")
 HEADER_BODY_HARNESS = load_harness("fuzz_header_body_redaction")
 HARNESSES = (URL_HARNESS, HEADER_BODY_HARNESS)
 
+
 # Seeds that reproduce a defect this branch fixes in a later commit.
 KNOWN_DEFECTS: frozenset[tuple[str, str]] = frozenset(
     {
-        ("fuzz_header_body_redaction", "headers-trailing-space"),
-        ("fuzz_header_body_redaction", "headers-tab"),
-        ("fuzz_header_body_redaction", "headers-big-int"),
-        ("fuzz_header_body_redaction", "planted-secrets"),
-        ("fuzz_header_body_redaction", "planted-big-int"),
-        ("fuzz_header_body_redaction", "planted-deep"),
-        ("fuzz_header_body_redaction", "planted-literals"),
-        ("fuzz_header_body_redaction", "planted-late-names"),
-        ("fuzz_header_body_redaction", "planted-many-deep"),
         ("fuzz_url_redaction", "undecodable"),
         ("fuzz_url_redaction", "undecodable-no-credentials"),
         ("fuzz_url_redaction", "undecodable-host"),
@@ -1247,7 +1240,6 @@ class TestFuzzHarnesses:
             harness.check_sanitized_headers(text, '{"Authorization": []}')
         harness.check_sanitized_headers(text, harness.HEADER_PLACEHOLDER)
 
-    @pytest.mark.xfail(strict=True, reason="known defect")  # type: ignore[untyped-decorator]
     def test_header_oracle_holds_at_the_decoder_limit(self) -> None:
         """Test a secret header nested around the depth production can decode."""
         harness = HEADER_BODY_HARNESS
@@ -1364,6 +1356,20 @@ class TestRedactionRegressions:
         assert sanitize_url_for_logging(url).startswith("[URL parsing failed")
         with pytest.raises(ValueError, match="Invalid host"):
             _ = parse_url(url)
+
+    def test_padded_secret_header_is_redacted(self) -> None:
+        """Test that whitespace around a secret header name does not hide it."""
+        result = json.loads(
+            sanitize_headers_for_logging('{"X-Api-Key ": "s", "\\tCookie": "c"}')
+        )
+        assert result == {"X-Api-Key ": "*** (redacted)", "\tCookie": "*** (redacted)"}
+
+    def test_json_limits_give_the_placeholder(self) -> None:
+        """Test that the digit and nesting limits do not escape as exceptions."""
+        placeholder = "*** (invalid JSON - potentially sensitive)"
+        assert sanitize_headers_for_logging('{"a": ' + "9" * 5000 + "}") == placeholder
+        deep = '{"a": ' + "[" * 200_000 + "]" * 200_000 + "}"
+        assert sanitize_headers_for_logging(deep) == placeholder
 
 
 if __name__ == "__main__":

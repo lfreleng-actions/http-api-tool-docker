@@ -77,12 +77,16 @@ def sanitize_headers_for_logging(headers_json: str) -> str:
 
     try:
         headers: dict[str, str] = json.loads(headers_json)
+        # The key goes on the wire as written, and a lenient server may
+        # trim the whitespace around it, so match it without that.
         sanitized = {
-            key: "*** (redacted)" if key.lower() in SENSITIVE_HEADERS else value
+            key: "*** (redacted)" if key.strip().lower() in SENSITIVE_HEADERS else value
             for key, value in headers.items()
         }
         return json.dumps(sanitized)
-    except (json.JSONDecodeError, TypeError, AttributeError):
+    # ValueError covers JSONDecodeError and the integer digit limit;
+    # RecursionError covers nesting deeper than the decoder allows.
+    except (ValueError, RecursionError, TypeError, AttributeError):
         return "*** (invalid JSON - potentially sensitive)"
 
 

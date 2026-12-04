@@ -369,6 +369,11 @@ SEEDS: dict[str, bytes] = {
         b"\x01\x81\x00\x04s\x00\x93\x00\x04s\x00\xe5\x00\x04s\x00\x87\x00\x04s"
     ),
     "planted-many-deep": b"\x01" + b"\x00\x02\x40\x42\x0f\x00" * 600,
+    # A secret header nested near the decoder's limit on 3.11, on 3.12
+    # and 3.13, and on 3.14.
+    "planted-deep-auth-992": b"\x01\x01\x00\x02\xe0\x03",
+    "planted-deep-auth-9996": b"\x01\x01\x00\x02\x0c\x27",
+    "planted-deep-auth-116121": b"\x01\x01\x00\x02\x99\xc5\x01",
     "body": b"\x02\x00\x00\x00\x64" + _LONG_TEXT,
     "body-short": b"\x02\x00\x00\x00\x64hello",
     "body-secret": b'\x02\x00\x00\x00\x64{"password": "x"}',
