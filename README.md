@@ -386,6 +386,35 @@ uv run pytest tests/ -v
 uv run pytest tests/ --cov=http_api_tool --cov-report=html
 ```
 
+### Fuzz Harnesses
+
+Two [Atheris](https://github.com/google/atheris) harnesses in `tests/fuzz/`
+check the redaction helpers in `src/http_api_tool/sanitize.py`:
+
+- `fuzz_url_redaction.py`: `sanitize_url_for_logging` and `parse_url`
+  drop the credentials from a URL and keep its host, port and path.
+  Separately, it checks that `extract_url_credentials` returns the
+  planted username and password; that result holds the secrets, so the
+  harness never shows it.
+- `fuzz_header_body_redaction.py`: `sanitize_headers_for_logging` redacts
+  every secret header and never raises, and
+  `sanitize_request_body_for_logging` withholds a body holding a sensitive
+  word and truncates the rest.
+
+Both write each redacted value on a strict UTF-8 stream, as the CLI logs
+it, so text that stream cannot carry fails the run.
+
+An organisation job runs them daily, and `uv run pytest` replays their
+seeds without Atheris. To fuzz one by hand on Linux x86_64:
+
+```bash
+uv sync --frozen
+uv run --with atheris python tests/fuzz/fuzz_url_redaction.py -max_total_time=60
+```
+
+Run without arguments, a harness fuzzes from its built-in seeds; given a
+file, it runs that input once.
+
 ### Integration Testing
 
 The project includes a comprehensive integration test suite:
