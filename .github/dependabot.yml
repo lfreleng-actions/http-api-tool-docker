@@ -41,7 +41,7 @@ updates:
     ignore:
       # Digest refreshes only. A newer Python minor is a change to
       # make by hand and test; the tag's suffix already holds the
-      # image on Debian 12.
+      # image on Debian 13.
       - dependency-name: "python"
         update-types:
           - "version-update:semver-major"

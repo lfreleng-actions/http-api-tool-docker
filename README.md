@@ -51,7 +51,17 @@ docker run --rm ghcr.io/lfreleng-actions/http-api-tool-docker:latest test \
 
 The Containerfile implements these security best practices:
 
-- **Version Pinning**: uv binary version is explicitly pinned (0.8.4)
+- **Locked Dependencies**: the image installs the versions pinned in
+  the committed `uv.lock` (`uv sync --locked`); the build
+  fails when `uv.lock` no longer matches `pyproject.toml`
+- **Minimal Runtime**: the production stage holds Python, the virtual
+  environment and `iproute2`, and no compiler, headers, `curl`, `uv` or
+  `pip`
+- **Security Updates**: the base image is Python 3.14 on Debian 13,
+  pinned by digest, and the build applies the Debian security updates
+  released after Docker Hub built that image
+- **Version Pinning**: `UV_VERSION` pins the uv binary that builds the
+  image
 - **Checksum Validation**: Downloads verify against SHA256 checksums to
   prevent MITM attacks
 - **Multi-Architecture Support**: Automatically detects and downloads the
@@ -90,9 +100,6 @@ docker run --rm ghcr.io/lfreleng-actions/http-api-tool-docker:latest test \
 # Using locally built image
 docker run --rm http-api-tool --help
 
-# Check uv version in container
-docker run --rm --entrypoint=/usr/local/bin/uv \
-  ghcr.io/lfreleng-actions/http-api-tool-docker:latest --version
 ```
 
 ## Features
@@ -497,38 +504,21 @@ uv run pre-commit install
 uv run pre-commit run --all-files
 ```
 
-### Docker Requirements Management
+### Docker Dependency Management
 
-The Docker image uses a **dynamic requirements generation** approach where the
-Docker build process generates the `requirements-docker.txt` file to
-ensure correct platform compatibility.
-
-If you need to manually regenerate for local development:
+The image installs the dependency versions pinned in `uv.lock`; the
+build never resolves them afresh. To change a dependency, edit
+`pyproject.toml`, run `uv lock`, and commit both files. A build whose
+`uv.lock` no longer matches `pyproject.toml` fails at the
+`uv sync --locked` step.
 
 ```bash
-# Regenerate requirements-docker.txt with all dependencies and hashes
-# Note: This project now uses UV for dependency management
-# The Containerfile uses UV directly, so requirements-docker.txt is no longer needed
-# UV lock file (uv.lock) is automatically generated and used during builds
+# Refresh the lock after editing pyproject.toml
+uv lock
 
 # Test the Docker build
 docker build -f docker/Containerfile . --platform linux/arm64 -t http-api-tool-test
 ```
-
-The `requirements-docker.txt` file contains:
-
-- UV handles dependency resolution and locking automatically
-- SHA256 hashes in uv.lock file
-- Security protection against supply chain attacks
-- Ensures reproducible Docker builds
-
-**When to regenerate:**
-
-- Updating dependencies in the project
-- Docker build failures with hash verification errors
-- Setting up the project for the first time
-- After changes to `pyproject.toml` affecting dependencies
-  (run `uv lock` to regenerate lock file)
 
 ### Local Development
 
