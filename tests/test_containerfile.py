@@ -12,12 +12,6 @@ the container jobs in CI.
 import re
 from pathlib import Path
 
-import pytest
-
-# The Containerfile does not meet these yet; the change that does
-# removes this marker.
-pytestmark = pytest.mark.xfail(strict=True, reason="Containerfile not yet migrated")
-
 CONTAINERFILE = Path(__file__).resolve().parent.parent / "docker" / "Containerfile"
 
 
@@ -91,3 +85,10 @@ def test_production_stage_applies_security_updates() -> None:
 def test_production_stage_removes_base_pip() -> None:
     """The base image's pip is removed; the tool runs from /app/.venv."""
     assert re.search(r"pip\s+uninstall\s+.*\bpip\b", _runs("production"))
+
+
+def test_apt_sources_are_switched_to_https() -> None:
+    """The shared base stage moves APT to HTTPS and checks it did."""
+    body = _runs("base")
+    assert "URIs: https://" in body
+    assert "An APT source still uses plain HTTP" in body

@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 The Linux Foundation
 
-# UV version and checksums for secure installation with architecture-aware download
+# uv version and checksums for an architecture-aware, verified download
 # uv 0.11.20 - https://github.com/astral-sh/uv/releases/tag/0.11.20
 #
-# This Containerfile automatically detects the target architecture (amd64/arm64) and
-# downloads the appropriate uv binary with checksum validation to prevent MITM
-# attacks.
+# The build stages pick the uv binary for the target architecture
+# (amd64/arm64) and check it against the checksums below.
 #
 # To override the version: docker build --build-arg UV_VERSION=0.8.3 .
 # Supports: linux/amd64 (Intel/AMD x86_64) and linux/arm64 (Apple Silicon/ARM64)
@@ -15,17 +14,12 @@ ARG UV_VERSION=0.11.20
 ARG UV_CHECKSUM_AMD64=5de211d9278af365497d387e25316907b3b4a9f25b4476dd6dbf238d6f85cff3
 ARG UV_CHECKSUM_ARM64=c8b5b7f9c804b640da0bb66cddddf0a00ce971f64d8076622d70bd141bc80857
 
-# Cache bust: Migrated from PDM to UV - change this value to force rebuild
-ARG CACHE_BUST=2025-12-11-uv-migration
-
-# Multi-stage build for optimized caching and smaller final image
-FROM python:3.11-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1 AS base
-
-# Install system dependencies and create app user in a single layer.
-# The base image points APT at plain HTTP and ships a CA bundle, so
-# switch its sources to HTTPS first. The check fails the build when a
-# source is still on HTTP, as a base image that moved its sources file
-# would otherwise leave it.
+# Shared base: Python 3.14 on Debian 13. Every stage that runs APT
+# starts here. The base image points APT at plain HTTP and ships a CA
+# bundle, so switch its sources to HTTPS first. The check fails the
+# build when a source is still on HTTP, as a base image that moved its
+# sources file would otherwise leave it.
+FROM python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS base
 RUN sed -i 's|^URIs: http://|URIs: https://|' \
         /etc/apt/sources.list.d/debian.sources \
     && if grep -rs --include='*.list' --include='*.sources' \
@@ -35,34 +29,18 @@ RUN sed -i 's|^URIs: http://|URIs: https://|' \
     elif [ "$?" -ne 1 ]; then \
         echo 'The APT source check could not run' >&2; \
         exit 1; \
-    fi \
-    && apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    ca-certificates \
-    curl \
-    iproute2 \
-    libcurl4-openssl-dev \
-    libssl-dev \
-    pkg-config \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd -r appuser \
-    && useradd -r -g appuser appuser
-
-# Set working directory
+    fi
 WORKDIR /app
 
-# UV installer stage - eliminates duplication across build stages
+# uv installer stage: curl lives here and stays out of the image
 FROM base AS uv-installer
-
-# Inherit UV version and checksums from global args
 ARG UV_VERSION
 ARG UV_CHECKSUM_AMD64
 ARG UV_CHECKSUM_ARM64
 ARG TARGETARCH
-
-# Install uv with architecture-aware download and checksum validation
-# Automatically selects the correct binary and checksum based on TARGETARCH
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
 RUN set -eu; \
     case "${TARGETARCH}" in \
         amd64) \
@@ -82,61 +60,40 @@ RUN set -eu; \
     echo "${UV_CHECKSUM}  uv.tar.gz" | sha256sum -c - && \
     tar -xzf uv.tar.gz && \
     mv "uv-${UV_ARCH}/uv" /usr/local/bin/ && \
-    mv "uv-${UV_ARCH}/uvx" /usr/local/bin/ && \
     rm -rf uv.tar.gz "uv-${UV_ARCH}" && \
     uv --version
 
-# Build stage for dependencies
+# Dependency stage: installs exactly what the committed uv.lock pins.
+# --locked fails the build when uv.lock no longer matches
+# pyproject.toml, rather than resolving afresh. Every runtime
+# dependency installs from a wheel, so this stage needs no compiler.
 FROM base AS deps
-
-# Accept VERSION argument in this stage
-ARG VERSION=0.0.0
-ARG CACHE_BUST
-
-# Cache bust: Force rebuild by echoing the cache bust value
-# This ensures Docker doesn't reuse old PDM-based layers
-RUN echo "Cache bust: ${CACHE_BUST}" > /tmp/cache-bust.txt
-
-# Copy uv binaries from installer stage
+ARG VERSION
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    SETUPTOOLS_SCM_PRETEND_VERSION=${VERSION}
 COPY --from=uv-installer /usr/local/bin/uv /usr/local/bin/uv
-COPY --from=uv-installer /usr/local/bin/uvx /usr/local/bin/uvx
-
-# Copy project files for dependency resolution
-COPY pyproject.toml README.md ./
-
-# Copy full source tree to permit version detection during uv lock
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --locked --no-dev --no-install-project
 COPY src/ src/
+RUN uv sync --locked --no-dev --no-editable
 
-# Generate uv.lock from pyproject.toml during build to ensure freshness
-# This prevents stale package versions from being baked into the container
-# Set SETUPTOOLS_SCM_PRETEND_VERSION to allow version detection without Git
-RUN SETUPTOOLS_SCM_PRETEND_VERSION=${VERSION} uv lock
-
-# Install dependencies using the freshly generated lock file
-RUN uv sync --frozen --no-dev --no-install-project
-
-# Production stage
+# Production stage: the interpreter, the virtual environment and the
+# one tool the CLI calls (`ip`, to find the Docker host gateway). No
+# compiler, headers, curl or uv. The upgrade applies Debian security
+# fixes published since the base image was built, and the base image's
+# own pip is removed: the tool runs from /app/.venv and never uses it.
 FROM base AS production
-
-# Accept VERSION argument in this stage
-ARG VERSION=0.0.0
-
-# Copy uv binaries from installer stage
-COPY --from=uv-installer /usr/local/bin/uv /usr/local/bin/uv
-COPY --from=uv-installer /usr/local/bin/uvx /usr/local/bin/uvx
-
-# Copy the virtual environment and lock file from deps stage
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends iproute2 \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m pip uninstall --yes --quiet pip \
+    && groupadd -r appuser \
+    && useradd -r -g appuser appuser
 COPY --from=deps /app/.venv /app/.venv
-COPY --from=deps /app/uv.lock ./
-
-# Copy source code and project configuration
-COPY src/ src/
-COPY pyproject.toml README.md ./
-
-# Install the package itself using proper uv installation for correct handling
-# of entry points, dependencies, and metadata
-# Set SETUPTOOLS_SCM_PRETEND_VERSION to allow version detection without Git
-RUN SETUPTOOLS_SCM_PRETEND_VERSION=${VERSION} uv sync --frozen --no-dev
 
 # Note: For GitHub Actions Docker containers that need to write to environment
 # files, running as root is necessary due to file permission requirements.

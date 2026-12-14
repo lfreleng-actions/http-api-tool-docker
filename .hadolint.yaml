@@ -11,6 +11,3 @@ ignored:
   # The one pipe is `echo <sum> | sha256sum -c -`, which fails on a
   # mismatch by itself
   - DL4006
-  # `uv lock` and `uv sync` stay in separate layers so the dependency
-  # layer caches independently of the lock step
-  - DL3059
