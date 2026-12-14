@@ -18,7 +18,9 @@ updates:
       # need to reach callers without a week's delay.
       exclude:
         - "lfreleng-actions/*"
-  - package-ecosystem: "pip"
+  # pyproject.toml and uv.lock. The uv updater changes the lockfile as
+  # well as the manifest; the pip updater does not read uv.lock.
+  - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
