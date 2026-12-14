@@ -178,6 +178,10 @@ jobs:
     permissions:
       contents: read
       packages: write  # Push container images to GHCR
+    outputs:
+      # The pushed image index, so the job that tests it pulls this
+      # build rather than whatever a tag points at by then
+      digest: ${{ steps.build.outputs.digest }}
 
     steps:
       - name: 'Load egress allow-list (block mode)'
@@ -218,10 +222,14 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # 'latest' is the newest release, which only the release
+          # workflow sets; a default-branch build is 'main' and
+          # 'sha-<commit>'
+          flavor: |
+            latest=false
           tags: |
             type=ref,event=branch
             type=sha
-            type=raw,value=latest,enable={{is_default_branch}}
           labels: |
             org.opencontainers.image.title=HTTP API Tool
             org.opencontainers.image.description=A Python HTTP/HTTPS API testing tool for GitHub Actions and CLI usage
@@ -229,6 +237,7 @@ jobs:
 
       # Build and push image with comprehensive caching
       - name: Build and push Docker image
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -1270,8 +1279,10 @@ jobs:
 
       # Test Docker image functionality
       - name: Test Docker image functionality
+        env:
+          DIGEST: ${{ needs.docker-publish.outputs.digest }}
         run: |
-          IMAGE_TAG="${REGISTRY}/${IMAGE_NAME}:latest"
+          IMAGE_TAG="${REGISTRY}/${IMAGE_NAME}@${DIGEST}"
           echo "Testing published image: $IMAGE_TAG"
 
           # Test basic help command
@@ -1287,7 +1298,7 @@ jobs:
 
       - name: Test Docker image with go-httpbin
         run: |
-          IMAGE_TAG="${REGISTRY}/${IMAGE_NAME}:latest"
+          IMAGE_TAG="${REGISTRY}/${IMAGE_NAME}@${DIGEST}"
           echo "Using image tag: $IMAGE_TAG"
 
           # Get service URL and CA bundle from go-httpbin action
@@ -1306,6 +1317,7 @@ jobs:
         env:
           STEPS_GO_HTTPBIN_OUTPUTS_SERVICE_URL: ${{ steps.go-httpbin.outputs.service-url }}
           STEPS_GO_HTTPBIN_OUTPUTS_CA_CERT_PATH: ${{ steps.go-httpbin.outputs.ca-cert-path }}
+          DIGEST: ${{ needs.docker-publish.outputs.digest }}
 
       - name: Clean up test containers
         if: always()

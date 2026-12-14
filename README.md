@@ -41,6 +41,8 @@ docker run --rm ghcr.io/lfreleng-actions/http-api-tool-docker:latest test \
 - `X.Y.Z` - Specific version (e.g., `0.2.0`, from the `v0.2.0` release)
 - `X.Y` - Minor version (e.g., `0.2`)
 - `X` - Major version (e.g., `0`)
+- `main` - The newest build of the default branch, not yet released
+- `sha-<commit>` - The default-branch build of one commit, by short SHA
 
 **Supported Platforms:**
 
