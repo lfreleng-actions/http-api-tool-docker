@@ -22,14 +22,13 @@ Examples:
 
 import argparse
 import hashlib
-import subprocess
 import json
+import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List
 
 
-def get_all_dependencies(packages: List[str]) -> List[str]:
+def get_all_dependencies(packages: list[str]) -> list[str]:
     """Get all dependencies including transitive ones using pip install --dry-run --report."""
     deps_report = "/tmp/deps-report.json"
 
@@ -63,8 +62,8 @@ def get_all_dependencies(packages: List[str]) -> List[str]:
 
 
 def download_and_hash(
-    packages: List[str], platform: str, python_version: str
-) -> Dict[str, str]:
+    packages: list[str], platform: str, python_version: str
+) -> dict[str, str]:
     """Download packages and get their SHA256 hashes."""
     wheels_dir = Path("/tmp/wheels-download")
     if wheels_dir.exists():
@@ -136,7 +135,7 @@ def download_and_hash(
 
 
 def generate_requirements_content(
-    packages_with_hashes: Dict[str, str], comment: str | None = None
+    packages_with_hashes: dict[str, str], comment: str | None = None
 ) -> str:
     """Generate the requirements file content."""
     content = []
@@ -144,7 +143,7 @@ def generate_requirements_content(
     # Load SPDX header from external file to avoid REUSE parser confusion
     header_file = Path(__file__).parent / "requirements_header.txt"
     if header_file.exists():
-        with open(header_file, "r") as f:
+        with open(header_file) as f:
             header_lines = f.read().strip().split("\n")
             content.extend(header_lines)
     else:

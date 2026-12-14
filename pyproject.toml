@@ -213,39 +213,35 @@ reportUninitializedInstanceVariable = "warning"
 # rules run and broke repositories across this organisation, on code
 # nobody had touched.
 #
-# The selection below is deliberately narrow: it is exactly the rule set
-# this repository already satisfies, so pinning changes no behaviour
-# today. Widening it to the organisation superset
-# ("E", "W", "F", "I", "B", "C4", "UP") is worthwhile but is a code
-# change, not a configuration one: it currently reports 22 findings,
-# 14 of them auto-fixable, with 6 B904 (raise-without-from) needing
-# review by hand. That belongs in its own reviewed pull request rather
-# than riding along with a version bump.
+# The selection below is the organisation baseline that
+# actions-template pins: ("E", "W", "F", "I", "B", "C4", "UP"), with the
+# template's ignores. Adopting more families is a deliberate, reviewed
+# edit here rather than a side effect of a version bump.
 #
 # Note that this pins the rule set at CATEGORY level, not rule level.
-# Ruff selectors are prefixes, so a future release adding new E* or F*
-# rules would enable them here automatically. Pinning every rule code
-# individually would be exhaustive and unmaintainable; the aim is to
-# bound the blast radius, reducing "413 rules across 38 categories"
-# back to two, not to freeze the set outright.
+# Ruff selectors are prefixes, so a future release adding new rules to
+# a selected family would enable them here automatically. Pinning every
+# rule code individually would be exhaustive and unmaintainable; the
+# aim is to bound the blast radius, reducing "413 rules across 38
+# categories" back to seven, not to freeze the set outright.
 #
 # `line-length` and `target-version` are intentionally left unset so
 # ruff's own defaults continue to apply unchanged.
 
 [tool.ruff.lint]
-select = ["E", "F"]
+select = ["E", "W", "F", "I", "B", "C4", "UP"]
 
 ignore = [
   "E501", # line-too-long: the formatter owns line length
+  "B008", # function call in argument default: typer/click idiom
 ]
 
 [tool.ruff.lint.per-file-ignores]
 # Test suites legitimately break rules that matter in library code.
 #
-# None of these codes is reachable under the current `select`, and only
-# B-prefixed ones would be reachable under the organisation superset.
-# They are listed anyway so that a later widening beyond that superset,
-# to "S", "ARG" or "PL", does not immediately flag every test module.
+# None of these codes is reachable under the current `select`. They are
+# listed anyway so that a later widening beyond the baseline, to "S",
+# "ARG" or "PL", does not immediately flag every test module.
 # PLR0917 is the concrete case already seen elsewhere: tests stacking
 # @patch decorators cannot satisfy it, because unittest.mock injects
 # its mocks positionally, so a keyword-only signature is impossible
