@@ -465,7 +465,7 @@ ones specific to this tool.
   in `.hadolint.yaml`), image SBOM and Grype scan. The Grype gate arms
   when the change touched `docker/Containerfile` or a Python dependency
   file such as `pyproject.toml` or `uv.lock`, and fails on fixable
-  critical findings in any image package; the Debian base image's
+  high and critical findings in any image package; the Debian base image's
   findings with no published fix report as warnings. The two family calls
   run in parallel, so this one sets `grype_cache_db` to restore the Grype
   database cache without saving it, leaving the Python call as the single
