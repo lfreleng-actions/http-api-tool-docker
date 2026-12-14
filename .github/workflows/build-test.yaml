@@ -76,8 +76,8 @@ jobs:
       grype_only_fixed: true
       # The Debian base image always carries findings with no published
       # fix; only_fixed reports those without gating, and the gate
-      # fails on fixable critical findings
-      grype_fail_on: 'critical'
+      # fails on fixable high and critical findings
+      grype_fail_on: 'high'
       # Both family calls run in parallel and share the Grype database
       # cache prefix, whose keys rotate on the database build time, so
       # one job at most may save it. The Python call has no cache mode
