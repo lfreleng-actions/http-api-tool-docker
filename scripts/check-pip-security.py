@@ -60,7 +60,7 @@ def main() -> int:
 def check_file_for_violations(file_path: Path) -> int:
     """Check a single file for pip install violations."""
     try:
-        with open(file_path, "r", encoding="utf-8") as f:
+        with open(file_path, encoding="utf-8") as f:
             content = f.read()
     except (OSError, UnicodeDecodeError) as e:
         print(f"Warning: Could not read {file_path}: {e}", file=sys.stderr)

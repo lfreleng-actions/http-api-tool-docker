@@ -369,7 +369,7 @@ X-Custom-Header: test-value
         """Test writing to GitHub Actions step summary."""
         self.reporter.write_step_summary("Test summary message")
 
-        with open(self.temp_summary.name, "r") as f:
+        with open(self.temp_summary.name) as f:
             content = f.read()
 
         assert "Test summary message\n" in content
@@ -378,7 +378,7 @@ X-Custom-Header: test-value
         """Test writing single-line output to GitHub Actions."""
         self.reporter.write_github_output("test_key", "test_value")
 
-        with open(self.temp_output.name, "r") as f:
+        with open(self.temp_output.name) as f:
             content = f.read()
 
         assert "test_key=test_value\n" in content
@@ -388,7 +388,7 @@ X-Custom-Header: test-value
         multi_line_value = "line1\nline2\nline3"
         self.reporter.write_github_output("test_key", multi_line_value)
 
-        with open(self.temp_output.name, "r") as f:
+        with open(self.temp_output.name) as f:
             content = f.read()
 
         assert "test_key<<EOF\nline1\nline2\nline3\nEOF\n" in content

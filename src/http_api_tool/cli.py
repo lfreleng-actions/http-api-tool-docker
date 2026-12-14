@@ -209,7 +209,7 @@ def verify(
 
     except Exception as e:
         typer.echo(f"Error: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
 
 def _log_action_parameters(config: dict[str, Any]) -> None:
