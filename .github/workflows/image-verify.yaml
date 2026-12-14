@@ -1,0 +1,225 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 The Linux Foundation
+
+# Builds the image from docker/Containerfile natively on one runner,
+# runs it and scans it with Grype, then uploads the verified OCI archive.
+name: 'Image Verify'
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: >-
+          Runner label. The image builds for the runner's native
+          platform, so 'ubuntu-24.04-arm' checks linux/arm64.
+        required: true
+        type: string
+      platform:
+        description: Native platform built by this runner
+        required: true
+        type: string
+      artifact_name:
+        description: Name for the uploaded OCI archive
+        required: true
+        type: string
+      release:
+        description: Use release tags and labels
+        required: false
+        type: boolean
+        default: false
+      version:
+        description: >-
+          VERSION build argument. A leading 'v' is dropped before the
+          image's --version output is compared with it.
+        required: false
+        type: string
+        default: '0.0.0.dev0'
+      grype_gate:
+        description: >-
+          Gate on fixable Grype findings at grype_fail_on; false
+          reports them without failing.
+        required: false
+        type: boolean
+        default: true
+      grype_fail_on:
+        description: 'Lowest severity of a fixable finding that gates'
+        required: false
+        type: string
+        default: 'high'
+
+permissions: {}
+
+env:
+  # yamllint disable-line rule:line-length
+  HARDEN_RUNNER_ALLOWLIST: 'lfreleng-actions//.github/harden-runner/lfreleng-actions/allow_list.txt@92d676d006ece545f46a3ce022d13c5da01e36a7'  # v0.23.3
+  IMAGE: 'http-api-tool:verify'
+
+jobs:
+  verify:
+    name: 'Verify (${{ inputs.runner }})'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: 'Load egress allow-list (block mode)'
+        # yamllint disable-line rule:line-length
+        uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
+        with:
+          config: ${{ env.HARDEN_RUNNER_ALLOWLIST }}
+          allow_list_summary: 'false'
+
+      - name: 'Harden runner (block)'
+        # yamllint disable-line rule:line-length
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
+        with:
+          egress-policy: 'block'
+          allowed-endpoints: >
+            ${{ env.CONNECTION_ALLOW_LIST }}
+
+      - name: 'Checkout repository'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 'Set up Docker Buildx'
+        # yamllint disable-line rule:line-length
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: 'Extract release metadata'
+        id: release-meta
+        if: ${{ inputs.release }}
+        # yamllint disable-line rule:line-length
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
+        with:
+          images: 'http-api-tool:verify'
+          tags: |
+            type=semver,pattern={{version}},value=${{ inputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ inputs.version }}
+            type=semver,pattern={{major}},value=${{ inputs.version }}
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.title=HTTP API Tool
+            org.opencontainers.image.description=A Python HTTP/HTTPS API testing tool for GitHub Actions and CLI usage
+            org.opencontainers.image.vendor=The Linux Foundation
+            org.opencontainers.image.version=${{ inputs.version }}
+
+      - name: 'Extract branch metadata'
+        id: branch-meta
+        if: ${{ !inputs.release }}
+        # yamllint disable-line rule:line-length
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
+        with:
+          images: 'http-api-tool:verify'
+          flavor: |
+            latest=false
+          tags: |
+            type=ref,event=branch
+            type=sha
+          labels: |
+            org.opencontainers.image.title=HTTP API Tool
+            org.opencontainers.image.description=A Python HTTP/HTTPS API testing tool for GitHub Actions and CLI usage
+            org.opencontainers.image.vendor=The Linux Foundation
+
+      - name: 'Build the image'
+        env:
+          VERSION: ${{ inputs.version }}
+          PLATFORM: ${{ inputs.platform }}
+          LABELS: ${{ inputs.release && steps.release-meta.outputs.labels || steps.branch-meta.outputs.labels }}
+        run: |
+          # Build the image
+          set -euo pipefail
+          label_args=()
+          while IFS= read -r label; do
+            [[ -z "${label}" ]] || label_args+=(--label "${label}")
+          done <<< "${LABELS}"
+          docker buildx build \
+            --platform "${PLATFORM}" \
+            --provenance=mode=min \
+            --build-arg "VERSION=${VERSION}" \
+            "${label_args[@]}" \
+            --output "type=oci,dest=image.tar,name=${IMAGE}" \
+            -f docker/Containerfile .
+          bash scripts/load-oci-archive.sh image.tar "${IMAGE}"
+          docker image inspect --format \
+            'Built {{.Os}}/{{.Architecture}}, {{.Size}} bytes' "${IMAGE}"
+
+      - name: 'Smoke test'
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          # Smoke test
+          set -euo pipefail
+          docker run --rm "${IMAGE}" --help > /dev/null
+          reported="$(docker run --rm "${IMAGE}" --version)"
+          expected="${VERSION#v}"
+          case "${reported}" in
+            *" ${expected}") ;;
+            *)
+              echo "::error::--version does not report ${expected}"
+              exit 1
+              ;;
+          esac
+          # The CLI finds the Docker host gateway with `ip route` to
+          # reach a localhost URL from inside the container
+          gateway="$(docker run --rm --entrypoint sh "${IMAGE}" \
+            -c "ip route | grep '^default' | cut -d' ' -f3")"
+          if [ -z "${gateway}" ]; then
+            echo "::error::The image found no default gateway"
+            exit 1
+          fi
+
+      - name: 'Setup go-httpbin HTTPS service'
+        id: go-httpbin
+        # yamllint disable-line rule:line-length
+        uses: lfreleng-actions/go-httpbin-action@0bf87a502d879faf1b68fc3e504b0a2e1617aee7  # v0.2.0
+        with:
+          port: '8080'
+
+      - name: 'Test the image against go-httpbin'
+        env:
+          SERVICE_URL: ${{ steps.go-httpbin.outputs.service-url }}
+          CA_BUNDLE: ${{ steps.go-httpbin.outputs.ca-cert-path }}
+        run: |
+          # Test the image against go-httpbin
+          set -euo pipefail
+          docker run --rm --network host \
+            -v "${CA_BUNDLE}:/tmp/ca-bundle.pem:ro" \
+            "${IMAGE}" \
+            test \
+            --url "${SERVICE_URL}/get" \
+            --ca-bundle-path /tmp/ca-bundle.pem \
+            --retries 3
+
+      - name: 'Grype scan of the image'
+        # yamllint disable-line rule:line-length
+        uses: lfreleng-actions/grype-scan-action@e8005f67585645ecf0af87d83a05dedab214f00f  # v0.6.3
+        with:
+          target: 'docker:${{ env.IMAGE }}'
+          name: 'http-api-tool-docker (${{ inputs.runner }})'
+          fail-on: ${{ inputs.grype_fail_on }}
+          only-fixed: 'true'
+          gate-when: 'dependencies-changed'
+          # yamllint disable-line rule:line-length
+          dependencies-changed: ${{ inputs.grype_gate && 'true' || 'false' }}
+          cache-db: 'restore-only'
+          # yamllint disable-line rule:line-length
+          permit-fail: ${{ vars.NO_BLOCK_AUDIT_FAIL == 'true' && 'true' || 'false' }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          artifact-name: 'grype-scan-results-${{ inputs.runner }}'
+
+      - name: 'Upload verified image archive'
+        # yamllint disable-line rule:line-length
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: image.tar
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: 'Clean up test containers'
+        if: always()
+        run: |
+          # Clean up test containers
+          docker rm -f go-httpbin || true
