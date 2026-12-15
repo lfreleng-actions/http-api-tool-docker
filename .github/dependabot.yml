@@ -46,3 +46,21 @@ updates:
         update-types:
           - "version-update:semver-major"
           - "version-update:semver-minor"
+  - package-ecosystem: "pre-commit"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 15
+    commit-message:
+      prefix: "Chore"
+    cooldown:
+      default-days: 7
+      # Our own organisation's hooks skip the cooldown, as our actions do.
+      exclude:
+        - "lfreleng-actions/*"
+    # One pull request for all hook updates, as pre-commit.ci's
+    # autoupdate raised.
+    groups:
+      pre-commit-hooks:
+        patterns:
+          - "*"
