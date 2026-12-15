@@ -33,7 +33,7 @@ jobs:
       contents: read
       pull-requests: read  # repository-metadata-action queries PR data
     # yamllint disable-line rule:line-length
-    uses: lfreleng-actions/python-workflows/.github/workflows/build-test.yaml@38afcb6376322b18cba0940bda12cc0a8e6c3a16  # v0.8.6
+    uses: lfreleng-actions/python-workflows/.github/workflows/build-test.yaml@3805a567bee526a9ddba4b42b89bdd7d0e478a70  # v0.8.7
     with:
       # Grype policy: findings block only when the change touched a
       # dependency file; gate on fixable findings in declared
