@@ -41,7 +41,7 @@ import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 _SRC = str(Path(__file__).resolve().parents[2] / "src")
 if _SRC not in sys.path:
@@ -146,7 +146,7 @@ def _object_or_none(text: str) -> dict[str, Any] | None:
         raise OracleExhausted from None
     except ValueError:
         return None
-    return loaded if isinstance(loaded, dict) else None
+    return cast(dict[str, Any], loaded) if isinstance(loaded, dict) else None
 
 
 def _too_deep_to_show(text: str, value: dict[str, Any]) -> bool:
@@ -277,8 +277,8 @@ def plant_headers(payload: bytes) -> tuple[str, list[str]]:
     ``GENERATED_BUDGET`` characters.
     """
     fields = payload.split(b"\x00")
-    members = []
-    secret_keys = []
+    members: list[str] = []
+    secret_keys: list[str] = []
     budget = GENERATED_BUDGET
     for index in range(0, len(fields), 2):
         key, secret = _planted_key(fields[index])
@@ -397,7 +397,9 @@ def main() -> None:
     argv = list(sys.argv)
     if not any(os.path.isfile(arg) for arg in argv[1:]):
         argv.append(_write_seeds(tempfile.mkdtemp(prefix="fuzz-header-seeds-")))
-    atheris.instrument_all()  # pyright: ignore[reportAttributeAccessIssue]
+    instrument_all_name = "instrument_all"
+    instrument_all = cast(Callable[[], None], getattr(atheris, instrument_all_name))
+    instrument_all()
     atheris.Setup(argv, check_one_input)
     atheris.Fuzz()
 

@@ -13,7 +13,7 @@ import json
 import os
 import re
 from io import BytesIO
-from typing import Any
+from typing import Any, cast
 
 import pycurl
 
@@ -82,7 +82,7 @@ def _configure_auth(
 
 def _build_headers(reporter: ActionReporter, config: dict[str, Any]) -> list[str]:
     """Assemble the request header lines from the config."""
-    headers = []
+    headers: list[str] = []
     if config.get("request_body"):
         headers.append(f"Content-Type: {config['content_type']}")
 
@@ -90,7 +90,7 @@ def _build_headers(reporter: ActionReporter, config: dict[str, Any]) -> list[str
         return headers
 
     try:
-        custom_headers = json.loads(config["request_headers"])
+        custom_headers = cast(dict[str, object], json.loads(config["request_headers"]))
     except json.JSONDecodeError:
         raise ValueError("Error: Invalid JSON in request_headers ❌") from None
 

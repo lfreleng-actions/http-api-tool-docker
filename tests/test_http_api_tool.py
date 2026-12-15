@@ -43,7 +43,9 @@ from unittest.mock import Mock, patch
 import pycurl
 import pytest
 
-from http_api_tool.cli import _log_action_parameters
+from http_api_tool.cli import (
+    _log_action_parameters,  # pyright: ignore[reportPrivateUsage]  # Tests private CLI logging.
+)
 from http_api_tool.curl_client import (
     check_regex_match,
     create_curl_handle,
@@ -584,13 +586,18 @@ X-Custom-Header: test-value
 
         # Mock successful response
         mock_curl.perform.return_value = None
-        mock_curl.getinfo.side_effect = lambda info_type: {
+        info_values: dict[int, int | float] = {
             pycurl.RESPONSE_CODE: 200,
             pycurl.TOTAL_TIME: 0.123,
             pycurl.CONNECT_TIME: 0.050,
             pycurl.SIZE_DOWNLOAD: 456,
             pycurl.HEADER_SIZE: 234,
-        }[info_type]
+        }
+
+        def get_info(info_type: int) -> int | float:
+            return info_values[info_type]
+
+        mock_curl.getinfo.side_effect = get_info
 
         # Mock response data
         with patch("http_api_tool.curl_client.BytesIO") as mock_bytesio:
@@ -1012,9 +1019,9 @@ HEADER_BODY_HARNESS = load_harness("fuzz_header_body_redaction")
 HARNESSES = (URL_HARNESS, HEADER_BODY_HARNESS)
 
 
-def seed_cases() -> list[Any]:
+def seed_cases() -> list["pytest.ParameterSet"]:
     """Return one pytest case per harness seed."""
-    cases = []
+    cases: list[pytest.ParameterSet] = []
     for harness in HARNESSES:
         for name, data in harness.SEEDS.items():
             cases.append(pytest.param(harness, data, id=f"{harness.__name__}:{name}"))
@@ -1242,7 +1249,7 @@ class TestFuzzHarnesses:
 
     def test_header_oracle_keeps_its_own_secret_names(self) -> None:
         """Test that the oracle requires redaction without the module's list."""
-        with patch.object(HEADER_BODY_HARNESS, "SENSITIVE_HEADERS", frozenset()):
+        with patch.object(HEADER_BODY_HARNESS, "SENSITIVE_HEADERS", frozenset[str]()):
             for name in HEADER_BODY_HARNESS.KNOWN_SECRET_HEADERS:
                 text = json.dumps({name: "s"})
                 with pytest.raises(HEADER_BODY_HARNESS.ContractBreach):
@@ -1300,7 +1307,8 @@ class TestFuzzHarnesses:
         bodies = [*HEADER_BODY_HARNESS.KNOWN_SECRET_WORDS, "api \u212aey"]
         # The module's list narrowed from "key" to "api_key" must not pass.
         narrowed = ("password", "secret", "token", "api_key", "auth", "credential")
-        for patterns in ((), narrowed):
+        patterns_to_test: tuple[tuple[str, ...], ...] = ((), narrowed)
+        for patterns in patterns_to_test:
             with patch.object(HEADER_BODY_HARNESS, "SENSITIVE_BODY_PATTERNS", patterns):
                 for body in bodies:
                     with pytest.raises(HEADER_BODY_HARNESS.ContractBreach):
@@ -1309,12 +1317,16 @@ class TestFuzzHarnesses:
     def test_planted_body_check_rejects_shown_secret(self) -> None:
         """Test that a planted secret word must be withheld."""
         data = b"\x02\x01\x00\x00\x64hello"
+
+        def show_body(body: str, _max_length: int) -> str:
+            return body
+
         with (
             patch.object(HEADER_BODY_HARNESS, "SENSITIVE_BODY_PATTERNS", ()),
             patch.object(
                 HEADER_BODY_HARNESS,
                 "sanitize_request_body_for_logging",
-                lambda body, _max_length: body,
+                show_body,
             ),
             pytest.raises(HEADER_BODY_HARNESS.ContractBreach),
         ):

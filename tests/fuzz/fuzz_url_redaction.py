@@ -38,8 +38,9 @@ import io
 import os
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 from urllib.parse import ParseResult, urlparse
 
 _SRC = str(Path(__file__).resolve().parents[2] / "src")
@@ -365,7 +366,9 @@ def main() -> None:
     argv = list(sys.argv)
     if not any(os.path.isfile(arg) for arg in argv[1:]):
         argv.append(_write_seeds(tempfile.mkdtemp(prefix="fuzz-url-seeds-")))
-    atheris.instrument_all()  # pyright: ignore[reportAttributeAccessIssue]
+    instrument_all_name = "instrument_all"
+    instrument_all = cast(Callable[[], None], getattr(atheris, instrument_all_name))
+    instrument_all()
     atheris.Setup(argv, check_one_input)
     atheris.Fuzz()
 

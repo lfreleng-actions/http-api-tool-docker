@@ -26,6 +26,26 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import TypedDict, cast
+
+
+class PackageMetadata(TypedDict):
+    """Package details returned by pip's install report."""
+
+    name: str
+    version: str
+
+
+class InstallItem(TypedDict):
+    """One package in pip's install report."""
+
+    metadata: PackageMetadata
+
+
+class DependencyReport(TypedDict):
+    """Relevant portion of pip's JSON install report."""
+
+    install: list[InstallItem]
 
 
 def get_all_dependencies(packages: list[str]) -> list[str]:
@@ -47,9 +67,9 @@ def get_all_dependencies(packages: list[str]) -> list[str]:
 
     # Parse JSON report to get all packages
     with open(deps_report) as f:
-        report = json.load(f)
+        report = cast(DependencyReport, json.load(f))
 
-    dependencies = []
+    dependencies: list[str] = []
     for item in report["install"]:
         name = item["metadata"]["name"]
         version = item["metadata"]["version"]
@@ -115,7 +135,7 @@ def download_and_hash(
             return {}
 
     # Generate hashes
-    hashes = {}
+    hashes: dict[str, str] = {}
     for wheel_file in wheels_dir.glob("*.whl"):
         # Extract package name and version from filename
         parts = wheel_file.name.split("-")
@@ -138,13 +158,13 @@ def generate_requirements_content(
     packages_with_hashes: dict[str, str], comment: str | None = None
 ) -> str:
     """Generate the requirements file content."""
-    content = []
+    content: list[str] = []
 
     # Load SPDX header from external file to avoid REUSE parser confusion
     header_file = Path(__file__).parent / "requirements_header.txt"
     if header_file.exists():
         with open(header_file) as f:
-            header_lines = f.read().strip().split("\n")
+            header_lines: list[str] = f.read().strip().split("\n")
             content.extend(header_lines)
     else:
         # Fallback header if file doesn't exist

@@ -257,7 +257,7 @@ def run_github_action() -> None:
     typer.echo("=" * 50)
 
     # Map GitHub Action inputs to function parameters
-    config = {}
+    config: dict[str, str] = {}
     input_mappings = {
         "url": "INPUT_URL",
         "auth_string": "INPUT_AUTH_STRING",
