@@ -1019,7 +1019,7 @@ HEADER_BODY_HARNESS = load_harness("fuzz_header_body_redaction")
 HARNESSES = (URL_HARNESS, HEADER_BODY_HARNESS)
 
 
-def seed_cases() -> list["pytest.ParameterSet"]:
+def seed_cases() -> list[pytest.ParameterSet]:
     """Return one pytest case per harness seed."""
     cases: list[pytest.ParameterSet] = []
     for harness in HARNESSES:
