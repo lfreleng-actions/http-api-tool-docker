@@ -131,6 +131,9 @@ repos:
     rev: a11caebebdbf797e1e96611123db279b334a7675  # frozen: 1.40.2
     hooks:
       - id: basedpyright
+        additional_dependencies:
+          - 'typer>=0.9.0'
+          - 'pytest>=8.0.0'
 
   - repo: https://github.com/lfreleng-actions/gha-workflow-linter
     rev: 7eb688357730fa2b4af178cf1a94fea5bf09a5b6  # frozen: v1.15.0
