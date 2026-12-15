@@ -55,7 +55,7 @@ jobs:
       contents: read
       pull-requests: read  # repository-metadata-action queries PR data
     # yamllint disable-line rule:line-length
-    uses: lfreleng-actions/docker-workflows/.github/workflows/build-test.yaml@e3962bbf8239fc4800dd2d2bdc610b036708adca  # v0.14.0
+    uses: lfreleng-actions/docker-workflows/.github/workflows/build-test.yaml@ab4ac2fd261983a2d429c37ce75452b9cd3035a8  # v0.14.1
     with:
       # yamllint disable-line rule:line-length
       images: '[{"name": "http-api-tool-docker", "context": ".", "dockerfile": "docker/Containerfile", "build_args": ["VERSION=0.0.0.dev0"]}]'
