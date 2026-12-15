@@ -39,7 +39,7 @@ jobs:
       id-token: write       # OIDC for build provenance attestations
       attestations: write   # Build provenance attestations
     # yamllint disable-line rule:line-length
-    uses: lfreleng-actions/python-workflows/.github/workflows/build-test-release.yaml@38afcb6376322b18cba0940bda12cc0a8e6c3a16  # v0.8.6
+    uses: lfreleng-actions/python-workflows/.github/workflows/build-test-release.yaml@3805a567bee526a9ddba4b42b89bdd7d0e478a70  # v0.8.7
     with:
       # Grype policy: gate on fixable findings in declared dependencies
       # from medium up, and on critical findings in transitive ones
