@@ -197,7 +197,7 @@ omit-covered-files = false
 
 [tool.basedpyright]
 pythonVersion = "3.11"
-typeCheckingMode = "standard"
+typeCheckingMode = "strict"
 reportMissingImports = "warning"
 reportUninitializedInstanceVariable = "warning"
 
