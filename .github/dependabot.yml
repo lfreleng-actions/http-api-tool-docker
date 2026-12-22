@@ -56,8 +56,10 @@ updates:
     cooldown:
       default-days: 7
       # Our own organisation's hooks skip the cooldown, as our actions do.
+      # Dependabot names a hook by its repository URL, so the pattern
+      # needs the whole URL prefix: "lfreleng-actions/*" matches nothing.
       exclude:
-        - "lfreleng-actions/*"
+        - "https://github.com/lfreleng-actions/*"
     # One pull request for all hook updates, as pre-commit.ci's
     # autoupdate raised.
     groups:
